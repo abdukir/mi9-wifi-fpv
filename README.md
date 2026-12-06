@@ -14,6 +14,10 @@ built-in Wi-Fi chip.
 *Simulated colour bars in the chip's capture format, decoded by `fpvrx`. Over the air it has been tested with
 one real 25 mW VTX on 5740 MHz (NTSC camera, Betaflight OSD).*
 
+![The app receiving a real 25 mW VTX on 5740 MHz](docs/images/app_live.png)
+
+*Live: the app receiving a 25 mW VTX on 5740 MHz through the phone's own Wi-Fi chip (NTSC, Betaflight OSD; status line at the top, channel / DVR / Wi-Fi buttons on the right).*
+
 ## What it is not
 
 Read this first; it saves disappointment.
