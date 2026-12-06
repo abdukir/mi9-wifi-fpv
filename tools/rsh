@@ -1,0 +1,9 @@
+#!/bin/bash
+# rsh '<shell script>'  -> run the script on the phone as root (KernelSU su)
+# rsh -f file.sh         -> same, from a local file
+export MSYS_NO_PATHCONV=1
+T="${TMPDIR:-/tmp}/rsh.$$.sh"
+if [ "$1" = "-f" ]; then cp "$2" "$T"; else printf '%s\n' "$*" > "$T"; fi
+adb push "$(cygpath -w "$T" 2>/dev/null || echo "$T")" /data/local/tmp/.rsh.sh >/dev/null 2>&1
+rm -f "$T"
+adb shell "su -c 'sh /data/local/tmp/.rsh.sh'"

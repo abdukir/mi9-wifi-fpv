@@ -1,0 +1,104 @@
+#!/bin/sh
+# fpv - run the Mi 9 analog FPV receiver from the PC (Git Bash), phone on adb with KernelSU root.
+#   tools/fpv start [fpvrx options]   setup if needed (module, monitor mode ch149, DMA buffer), start the receiver
+#                                     in the background, open the viewer app on the phone
+#   tools/fpv stop                    stop the receiver
+#   tools/fpv log                     follow the receiver's status lines (Ctrl-C to quit)
+#   tools/fpv rec [SECS]              record SECS (default 2) of 40 MS/s I/Q to logs/rec_<time>.cs16 (receiver paused)
+#   tools/fpv shot                    phone screenshot to logs/shot_<time>.png
+#   tools/fpv view                    show the pictures on the PC too (needs ffplay): adb forward + raw stream
+#   tools/fpv setup                   force the setup (after a reboot it runs by itself)
+#   tools/fpv test                    the VTX check: live view 15 s, then status + screenshot + 2 s I/Q into
+#                                     logs/test_<time>/, then the live view again
+#   tools/fpv ch MHz|NAME             change channel (5740, F1, R4, ...); the receiver remembers it
+#   tools/fpv dvr                     copy the app's DVR recordings (Movies/Mi9FPV) to logs/dvr/
+#   tools/fpv wifi                    back to normal Wi-Fi (stop the receiver, leave monitor mode); FPV again:
+#                                     open the app or tools/fpv start (setup ~30 s)
+cd "$(dirname "$0")/.."
+export MSYS_NO_PATHCONV=1
+R=tools/rsh
+D=/data/local/tmp
+need_setup() {
+	$R "test -e /dev/wcss && cd $D && ./cap info | grep -q 'size 0x2000000' && test -s alias.txt && iw dev wlan0 info | grep -q monitor" >/dev/null 2>&1 || return 0
+	return 1
+}
+push() {
+	for f in rx/out/fpvrx kmod/wcss/wcss.ko kmod/wcss/cap kmod/wcss/dmn tools/fpvbg.sh tools/fpvstart.sh tools/wifi.sh tools/setup.sh tools/relink.sh tools/mon.sh tools/st.sh; do
+		[ -f "$f" ] && adb push "$f" $D/$(basename "$f") >/dev/null
+	done
+	adb shell chmod 755 $D/fpvrx $D/cap $D/dmn
+	adb shell pm list packages com.mi9.fpv | grep -q com.mi9.fpv || adb install -r rx/out/mi9fpv.apk
+}
+case "$1" in
+start)
+	shift
+	push
+	if need_setup; then echo "setting up the chip (about 30 s)..."; $R "cd $D; sh setup.sh" | tail -2; fi
+	$R "sh $D/fpvbg.sh $*"
+	sleep 2
+	$R "input keyevent 224; wm dismiss-keyguard; am start -n com.mi9.fpv/.MainActivity" >/dev/null 2>&1
+	sleep 2
+	$R "tail -2 $D/fpvrx.log"
+	;;
+stop) $R "pkill -x fpvrx; echo stopped" ;;
+log) adb shell "tail -f $D/fpvrx.log" ;;
+rec)
+	push
+	s=${2:-2}; t=$(date +%H%M%S)
+	$R "pkill -x fpvrx; sleep 0.5; cd $D; ./fpvrx --serve 0 --secs $(awk "BEGIN{print $s+5}") --rec rec.cs16 $s 2>&1 | grep -v '^\[kepyur' | tail -3"
+	mkdir -p logs; adb pull $D/rec.cs16 logs/rec_$t.cs16 >/dev/null && ls -la logs/rec_$t.cs16
+	echo "(restart the live view with: tools/fpv start)"
+	;;
+shot) t=$(date +%H%M%S); mkdir -p logs; $R "screencap -p $D/shot.png"; adb pull $D/shot.png logs/shot_$t.png >/dev/null && echo logs/shot_$t.png ;;
+view)
+	adb forward tcp:5801 tcp:5801 >/dev/null
+	$R "cd $D; pkill -x fpvrx; sleep 0.3; ./dmn /system/bin/sh -c 'cd $D; exec ./fpvrx --serve 5801 --raw > $D/fpvrx.log 2>&1'"
+	sleep 2
+	ffplay -fflags nobuffer -flags low_delay -framedrop -f rawvideo -pixel_format rgba -video_size ${2:-720x576} tcp://127.0.0.1:5801
+	;;
+setup) push; $R "cd $D; sh setup.sh" ;;
+test)
+	t=$(date +%m%d_%H%M%S); o=logs/test_$t; mkdir -p $o
+	"$0" start >/dev/null 2>&1
+	echo "receiving for 15 s (VTX on? phone screen shows the picture)..."; sleep 15
+	adb shell "cat $D/fpvrx.log" > $o/fpvrx.log
+	$R "screencap -p $D/shot.png"; adb pull $D/shot.png $o/shot.png >/dev/null
+	grep -v '^\[kepyur' $o/fpvrx.log | grep -v latency | tail -3 | cut -c1-200
+	grep '^\[kepyur' $o/fpvrx.log | tail -3
+	echo "recording 2 s of I/Q..."
+	$R "pkill -x fpvrx; sleep 1; cd $D; ./fpvrx --serve 0 --secs 7 --rec rec.cs16 2 > rec.log 2>&1"
+	adb pull $D/rec.cs16 $o/rec.cs16 >/dev/null; adb shell "cat $D/rec.log" > $o/rec.log
+	"$0" start >/dev/null 2>&1
+	echo "saved in $o (live view restarted)"; ls -la $o
+	;;
+ch)
+	f=$2
+	case "$f" in
+	[A-Ra-r][1-8])
+		b=$(echo "${f%?}" | tr a-z A-Z); n=${f#?}
+		case $b in
+		A) t="5865 5845 5825 5805 5785 5765 5745 5725" ;; B) t="5733 5752 5771 5790 5809 5828 5847 5866" ;;
+		E) t="5705 5685 5665 5645 5885 5905 5925 5945" ;; F) t="5740 5760 5780 5800 5820 5840 5860 5880" ;;
+		R) t="5658 5695 5732 5769 5806 5843 5880 5917" ;; L) t="5362 5399 5436 5473 5510 5547 5584 5621" ;;
+		*) echo "bands: A B E F R L"; exit 1 ;;
+		esac
+		f=$(echo $t | cut -d' ' -f$n) ;;
+	esac
+	[ -n "$f" ] || { echo "usage: tools/fpv ch 5740 | F1"; exit 1; }
+	$R "(echo TUNE $f; sleep 0.3) | timeout 1 nc 127.0.0.1 5800 >/dev/null 2>&1; sleep 3; grep '^tune' $D/fpvrx.log | tail -1"
+	;;
+wifi)
+	# normal Wi-Fi back: close the viewer first (it would start the receiver again), then stop + leave monitor mode
+	adb push tools/wifi.sh $D/wifi.sh >/dev/null
+	adb shell am force-stop com.mi9.fpv
+	$R "sh $D/wifi.sh"
+	;;
+dvr)
+	mkdir -p logs/dvr
+	adb shell ls /sdcard/Movies/Mi9FPV/ | tr -d '\r' | while read f; do
+		[ -f "logs/dvr/$f" ] && continue
+		adb pull "/sdcard/Movies/Mi9FPV/$f" "logs/dvr/$f" >/dev/null && echo "logs/dvr/$f"
+	done
+	;;
+*) sed -n 2,16p "$0" ;;
+esac

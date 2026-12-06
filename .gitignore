@@ -1,0 +1,21 @@
+# build outputs
+rx/out/
+rx/third_party/
+app/build/
+kmod/kconfig
+kmod/wcss/*.o
+kmod/wcss/*.ko
+kmod/wcss/*.mod.c
+kmod/wcss/.*.cmd
+kmod/wcss/.tmp_versions/
+kmod/wcss/modules.order
+kmod/wcss/Module.symvers
+kmod/wcss/cap
+kmod/wcss/dmn
+kmod/wcss/adr
+# captures, recordings, screenshots
+logs/
+*.beats
+*.cs16
+*.rgba
+__pycache__/
